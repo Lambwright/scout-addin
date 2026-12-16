@@ -340,6 +340,15 @@
     /* New Company (INTAKE) */
     .intake-status { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; margin-top: 6px; }
     .intake-status.error { color: var(--red); }
+    .ap-note { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+    .ap-warn { font-size: 12px; color: var(--red); margin-top: 6px; }
+    .ap-btn { padding: 3px 8px; font-size: 11px; margin-top: 6px; }
+    .bp-note { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+    .bp-warn { font-size: 12px; color: var(--red); margin-top: 6px; }
+    .bp-link { background: none; border: none; padding: 0; margin-right: 12px; color: var(--green); font-size: 12px; cursor: pointer; text-decoration: underline; }
+    .bp-search { display: flex; gap: 8px; margin-top: 6px; }
+    .bp-search input { flex: 1; padding: 7px 10px; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-primary); }
+    .bp-results { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 6px; max-height: 180px; overflow-y: auto; font-size: 12px; color: var(--text-secondary); }
   </style>
 <script src="https://lambwright.github.io/helm/einbau-festive.js" defer></script>
 </head>
@@ -421,6 +430,7 @@
               </div>
             </div>
             <div id="intake-status" class="intake-status" style="display:none;"></div>
+            <div id="procore-company-home"><div id="procore-company-row" style="display:none;"></div></div>
             <div id="client-blacklist-warning" style="display:none;margin-top:8px;padding:10px 14px;background:var(--red-light);border:1px solid var(--red-border);border-radius:var(--radius-sm);align-items:center;gap:8px;font-size:12px;color:var(--text-primary);">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="flex-shrink:0;color:var(--red)"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span id="client-blacklist-message"></span>
@@ -510,6 +520,7 @@
           <div class="field"><label>Phone</label><input type="text" id="f-phone" placeholder=""></div>
           <div class="field"><label>Email</label><input type="text" id="f-email" placeholder="" oninput="checkNewContactCandidate()"></div>
         </div>
+        <div id="bid-contact-home"><div id="bid-contact-row" style="display:none;margin-top:10px;"></div></div>
         <div id="existing-contacts-info" style="margin-top:10px;font-size:11px;color:var(--text-tertiary);"></div>
         <div id="add-contact-action" style="display:none;margin-top:10px;"></div>
         <div id="procore-contact-sync-status" class="intake-status" style="display:none;margin-top:8px;"></div>
@@ -650,10 +661,8 @@
 </div>
 
 <script>
-const PARSE_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/28c6532b40ee45f59d23a8ee78217718/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=t_AMdNtwhFDEFxxteKzIn_FqMWhB-DAgKnn5TLf9-5U';
 const SUBMIT_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/14/workflows/b9ba180c27f54b0fa8e9e1a14b414849/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=Ip1IUAn05FwFx5DkMER4Hbezgu_7wLT6o1t30sEPO0E'; // Save to Excel
 const NETSUITE_FLOW_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/22/workflows/28ae491be00049f19669029e7a0fdf24/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=cfdbmr7yjbFYI37JtqSNGHl7cV0iXgZlH06kvYm0lVk'; // Create NS record
-const PROCORE_FLOW_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/29/workflows/9279180a5e8e4c9b8e2758391e178f7d/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=67n79vxffs7yuFfAZWw0PfR1UDMIzDtNNKuR2-gnTkg';
 
 const LINK_RECORDS_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/18/workflows/d24e7adc04904e5cb689dd31e32f3b50/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=cFlHCBv0YF_2yOOyD2yUvkjLcWckwSLf7NL55q7bg7A';
 
@@ -1598,6 +1607,7 @@ function renderDropdown(clients) {
 }
 
 function filterClients(val) {
+  if (val !== selectedClient) resetBidParties();
   const filtered = val ? allClients.filter(c => c.name.toLowerCase().includes(val.toLowerCase())) : allClients;
   renderDropdown(filtered);
   openDropdown();
@@ -1897,6 +1907,478 @@ async function loadClientPayment(nsId) {
   }
 }
 
+// ---------- Procore company and primary contact for the bid ----------
+// A bid needs a Procore company and a person in Procore's directory for that company.
+// Both are settled on the form, before Submit, whenever the request goes to the bid board.
+const PROCORE_WORKER_URL = 'https://procore.ben-a90.workers.dev';
+const PC_CONTACT_PROJECT_TEMPLATE_ID = 562949954069350; // same default INTAKE uses for client contacts
+let procoreCompanyState = 'idle'; // idle | loading | linked | chosen | missing | error
+let procoreCompanyName = '';
+let procoreContacts = [];
+let procoreContactsState = 'idle'; // idle | loading | ok | error
+let selectedBidContactId = '';
+let bidContactPickedByUser = false;
+let bidPartiesSeq = 0;
+
+async function procoreGet(path, version) {
+  const res = await fetch(PROCORE_WORKER_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+    body: JSON.stringify({ method: 'GET', path, version })
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw new Error('Procore GET ' + res.status);
+  return body;
+}
+
+function bpEl(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+function bpLink(label, onClick) {
+  const b = bpEl('button', label, 'bp-link');
+  b.type = 'button';
+  b.onclick = onClick;
+  return b;
+}
+
+function resetBidParties() {
+  bidPartiesSeq++;
+  procoreCompanyState = 'idle'; procoreCompanyName = '';
+  procoreContacts = []; procoreContactsState = 'idle';
+  selectedBidContactId = ''; bidContactPickedByUser = false;
+  renderProcoreCompany(); renderBidContact();
+}
+
+// Finds the client's Procore company from the NetSuite link record. Reads are retried
+// because a just-created company's link can lag behind by a few seconds.
+async function resolveProcoreCompany(nsId, knownId) {
+  resetBidParties();
+  const seq = bidPartiesSeq;
+  selectedClientProcoreID = knownId ? String(knownId) : '';
+  procoreCompanyState = 'loading';
+  renderProcoreCompany();
+  let failed = false;
+  for (const wait of [0, 1500, 4000]) {
+    if (selectedClientProcoreID || !nsId) break;
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    if (seq !== bidPartiesSeq) return;
+    try {
+      const id = await findProcoreVendorIdForCustomer(nsId);
+      failed = false;
+      if (seq !== bidPartiesSeq) return;
+      if (id) selectedClientProcoreID = id;
+    } catch (e) { failed = true; console.error('Procore link lookup failed:', e); }
+  }
+  if (seq !== bidPartiesSeq) return;
+  if (!selectedClientProcoreID) {
+    procoreCompanyState = failed ? 'error' : 'missing';
+    renderProcoreCompany();
+    return;
+  }
+  procoreCompanyState = 'linked';
+  renderProcoreCompany();
+  try {
+    const v = await procoreGet(`/vendors/${selectedClientProcoreID}?company_id=${PROCORE_COMPANY_ID}`, 'v1.0');
+    if (seq !== bidPartiesSeq) return;
+    procoreCompanyName = v.name || '';
+    renderProcoreCompany();
+  } catch (e) { console.warn('Procore company name unavailable:', e); }
+  await loadProcoreContacts();
+}
+
+async function chooseProcoreCompany(id, name) {
+  bidPartiesSeq++;
+  selectedClientProcoreID = String(id);
+  procoreCompanyName = name || '';
+  procoreCompanyState = 'chosen';
+  procoreContacts = []; selectedBidContactId = ''; bidContactPickedByUser = false;
+  renderProcoreCompany();
+  await loadProcoreContacts();
+}
+
+async function searchProcoreCompanies(term, list) {
+  list.textContent = 'Searching…';
+  try {
+    const rows = await procoreGet(`/vendors?company_id=${PROCORE_COMPANY_ID}&filters[search]=${encodeURIComponent(term)}&per_page=20`, 'v1.0');
+    list.textContent = '';
+    if (!rows.length) { list.textContent = 'Nothing in the Procore directory matches that. Try part of the name.'; return; }
+    rows.forEach(v => list.appendChild(bpLink(v.name, () => chooseProcoreCompany(v.id, v.name))));
+  } catch (e) {
+    list.textContent = 'Could not search Procore — try again.';
+  }
+}
+
+function showProcoreCompanySearch() {
+  const row = document.getElementById('procore-company-row');
+  row.textContent = '';
+  row.style.display = 'block';
+  row.appendChild(bpEl('div', 'Choose this client’s company in the Procore directory:', 'bp-note'));
+  const line = bpEl('div', '', 'bp-search');
+  const input = bpEl('input');
+  input.type = 'text';
+  input.value = String(selectedClient || '').split(/[\s,]+/)[0] || '';
+  const list = bpEl('div', '', 'bp-results');
+  const go = () => { if (input.value.trim()) searchProcoreCompanies(input.value.trim(), list); };
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  const btn = bpEl('button', 'Search', 'btn btn-ghost');
+  btn.type = 'button';
+  btn.onclick = go;
+  line.append(input, btn);
+  row.append(line, list);
+  go();
+}
+
+function renderProcoreCompany() {
+  queueMicrotask(checkSubmitGate);
+  const row = document.getElementById('procore-company-row');
+  if (!row) return;
+  row.textContent = '';
+  row.style.display = procoreCompanyState === 'idle' ? 'none' : 'block';
+  if (procoreCompanyState === 'loading') row.appendChild(bpEl('div', 'Finding the Procore company…', 'bp-note'));
+  if (procoreCompanyState === 'linked' || procoreCompanyState === 'chosen') {
+    const line = bpEl('div', `✓ Procore company: ${procoreCompanyName || selectedClientProcoreID}${procoreCompanyState === 'chosen' ? ' (chosen by you)' : ''} `, 'bp-note');
+    line.appendChild(bpLink('Change', showProcoreCompanySearch));
+    row.appendChild(line);
+  }
+  if (procoreCompanyState === 'missing' || procoreCompanyState === 'error') {
+    row.appendChild(bpEl('div', procoreCompanyState === 'error'
+      ? '⚠ Could not check this client’s Procore link.'
+      : '⚠ This client has no Procore company linked.', 'bp-warn'));
+    const line = bpEl('div', '', 'bp-note');
+    line.append(bpLink('Choose it from the Procore directory', showProcoreCompanySearch), bpLink('Check again', () => resolveProcoreCompany(selectedClientNSID, '')));
+    row.appendChild(line);
+    if (procoreCompanyState === 'missing' && selectedClientNSID) {
+      const add = bpEl('div', '', 'bp-note');
+      line.appendChild(bpLink('Not there? Add this client to Procore', () => { const nsId = selectedClientNSID; offerAddToProcore(add, nsId, scoutAuthToken, id => { if (nsId === selectedClientNSID) resolveProcoreCompany(nsId, id); }); }));
+      row.appendChild(add);
+    }
+  }
+}
+
+async function loadProcoreContacts() {
+  const seq = bidPartiesSeq;
+  procoreContactsState = 'loading';
+  renderBidContact();
+  try {
+    const all = [];
+    for (let page = 1; page <= 5; page++) {
+      const rows = await procoreGet(`/companies/${PROCORE_COMPANY_ID}/users?filters[vendor_id]=${selectedClientProcoreID}&per_page=100&page=${page}`, 'v1.3');
+      all.push(...rows);
+      if (rows.length < 100) break;
+    }
+    if (seq !== bidPartiesSeq) return;
+    procoreContacts = all.filter(u => u.is_active !== false).map(u => ({
+      id: String(u.id), fname: u.first_name || '', lname: u.last_name || '',
+      email: String(u.email_address || '').toLowerCase(), phone: u.business_phone || ''
+    }));
+    procoreContactsState = 'ok';
+    matchBidContact();
+  } catch (e) {
+    console.error('Procore contacts failed:', e);
+    if (seq !== bidPartiesSeq) return;
+    procoreContactsState = 'error';
+    renderBidContact();
+  }
+}
+
+const bpVal = id => document.getElementById(id).value.trim();
+
+// Picks the sender automatically when the form's email (or full name) is in the directory.
+// A choice the user made by hand stays until they type a different person.
+function matchBidContact() {
+  const email = bpVal('f-email').toLowerCase();
+  const name = `${bpVal('f-fname')} ${bpVal('f-lname')}`.trim().toLowerCase();
+  const picked = procoreContacts.find(c => c.id === selectedBidContactId);
+  if (bidContactPickedByUser && picked && (!email || !picked.email || picked.email === email)) { renderBidContact(); return; }
+  bidContactPickedByUser = false;
+  const match = (email && procoreContacts.find(c => c.email === email))
+    || (!email && name && procoreContacts.find(c => `${c.fname} ${c.lname}`.trim().toLowerCase() === name));
+  selectedBidContactId = match ? match.id : '';
+  if (match) fillContactFields(match, false);
+  renderBidContact();
+}
+
+function fillContactFields(c, overwrite) {
+  [['f-fname', c.fname], ['f-lname', c.lname], ['f-email', c.email], ['f-phone', c.phone]].forEach(([id, v]) => {
+    const el = document.getElementById(id);
+    if (overwrite || (!el.value.trim() && v)) el.value = v || '';
+  });
+}
+
+function pickBidContact(id) {
+  selectedBidContactId = id;
+  bidContactPickedByUser = Boolean(id);
+  const c = procoreContacts.find(x => x.id === id);
+  if (c) fillContactFields(c, true);
+  checkNewContactCandidate();
+}
+
+async function addContactForBid(btn) {
+  const contact = { fname: bpVal('f-fname'), lname: bpVal('f-lname'), email: bpVal('f-email'), phone: bpVal('f-phone'), role: document.getElementById('f-role').value };
+  if (!contact.fname || !contact.lname || !contact.email) { alert('Fill in the contact’s first name, last name and email first.'); return; }
+  btn.disabled = true;
+  btn.textContent = 'Adding…';
+  const onFile = existingClientContacts.find(c => c.id && c.email && c.email === contact.email.toLowerCase());
+  if (onFile) await syncNewContactToProcore(onFile.id, contact);
+  else await addNewClientContact();
+  renderBidContact();
+}
+
+// Called once a new person exists in Procore's directory.
+function addedProcoreContact(id, contact) {
+  procoreContacts.push({ id: String(id), fname: contact.fname || '', lname: contact.lname || '', email: String(contact.email || '').toLowerCase(), phone: contact.phone || '' });
+  procoreContactsState = 'ok';
+  selectedBidContactId = String(id);
+  bidContactPickedByUser = true;
+  renderBidContact();
+}
+
+function renderBidContact() {
+  queueMicrotask(checkSubmitGate);
+  const row = document.getElementById('bid-contact-row');
+  if (!row) return;
+  row.textContent = '';
+  row.style.display = procoreContactsState === 'idle' ? 'none' : 'block';
+  if (procoreContactsState === 'idle') return;
+  const field = bpEl('div', '', 'field');
+  field.appendChild(bpEl('label', 'Primary contact in Procore (required for the bid board)'));
+  if (procoreContactsState === 'loading') { field.appendChild(bpEl('div', 'Loading contacts…', 'bp-note')); row.appendChild(field); return; }
+  if (procoreContactsState === 'error') {
+    field.appendChild(bpEl('div', '⚠ Could not load this company’s Procore contacts.', 'bp-warn'));
+    field.appendChild(bpLink('Try again', loadProcoreContacts));
+    row.appendChild(field);
+    return;
+  }
+  const sel = bpEl('select');
+  const first = bpEl('option', procoreContacts.length ? 'Select the primary contact…' : 'No contacts in Procore for this company yet');
+  first.value = '';
+  sel.appendChild(first);
+  procoreContacts.slice().sort((a, b) => `${a.fname} ${a.lname}`.localeCompare(`${b.fname} ${b.lname}`)).forEach(c => {
+    const o = bpEl('option', `${c.fname} ${c.lname}`.trim() + (c.email ? ` — ${c.email}` : ''));
+    o.value = c.id;
+    sel.appendChild(o);
+  });
+  sel.value = selectedBidContactId;
+  sel.onchange = () => pickBidContact(sel.value);
+  field.appendChild(sel);
+  if (!selectedBidContactId) {
+    const who = `${bpVal('f-fname')} ${bpVal('f-lname')}`.trim() || bpVal('f-email');
+    field.appendChild(bpEl('div', who
+      ? `${who} isn’t in Procore for this company. Pick someone above, or add them.`
+      : 'Pick someone above, or fill in the contact fields and add them.', 'bp-note'));
+    const add = bpEl('button', '+ Add this person to the Procore directory', 'btn btn-ghost');
+    add.type = 'button';
+    add.onclick = () => addContactForBid(add);
+    field.appendChild(add);
+  }
+  row.appendChild(field);
+}
+
+// Blocks Submit until a bid-board request has both a Procore company and a contact.
+function validateBidParties(pushToBid) {
+  if (!pushToBid) return true;
+  const problem = procoreCompanyState === 'loading' || procoreContactsState === 'loading'
+    ? 'Still finding the Procore company and contacts — try again in a moment.'
+    : !selectedClientProcoreID ? 'Choose this client’s Procore company (under the client name) before pushing to the bid board.'
+    : !selectedBidContactId ? 'Choose the primary contact (under Client contact info) before pushing to the bid board.'
+    : '';
+  if (!problem) return true;
+  alert(problem);
+  document.getElementById(!selectedClientProcoreID ? 'procore-company-row' : 'bid-contact-row').scrollIntoView({ block: 'center' });
+  return false;
+}
+
+// ---------- the bid exists but its company or contact didn't attach ----------
+function moveBidPickers(intoPopup) {
+  const company = document.getElementById('procore-company-row');
+  const contact = document.getElementById('bid-contact-row');
+  if (intoPopup) document.getElementById('bid-fix-pickers').append(company, contact);
+  else {
+    document.getElementById('procore-company-home').appendChild(company);
+    document.getElementById('bid-contact-home').appendChild(contact);
+  }
+}
+function openBidFix() {
+  moveBidPickers(true);
+  document.getElementById('bid-fix-status').textContent = '';
+  document.getElementById('bid-fix').style.display = 'flex';
+}
+function closeBidFix() {
+  moveBidPickers(false);
+  document.getElementById('bid-fix').style.display = 'none';
+}
+async function attachBidParties() {
+  const id = window._lastProcoreBidId;
+  const status = document.getElementById('bid-fix-status');
+  if (!id || !selectedClientProcoreID || !selectedBidContactId) { status.textContent = 'Choose both a company and a contact first.'; return; }
+  status.textContent = 'Attaching…';
+  const done = await ensureBidParties(id, selectedClientProcoreID, selectedBidContactId);
+  if (!done.customer || !done.contact) {
+    status.textContent = `⚠ The ${!done.customer ? 'company' : 'contact'} still didn’t attach. Try again, or set it on the bid in Procore.`;
+    return;
+  }
+  closeBidFix();
+  document.getElementById('dest-procore').className = 'dest-indicator success';
+  document.getElementById('dest-procore-icon').textContent = '✓';
+  document.getElementById('dest-procore-retry').style.display = 'none';
+  document.getElementById('submit-status').textContent = '✓ Company and contact attached to the bid.';
+}
+
+// ---------- Add an existing NetSuite company to Procore ----------
+// Apps don't create Procore companies. The NetSuite automation (Rabb-IT) does, when a
+// NetSuite record is changed to Customer, so this changes the EXISTING record (never a
+// second one), waits for the link, passes the ID to Act! and moves leads to Prospect.
+// NetSuite stages are not the lifecycle any more (Act! is), per Ben 2026-12-16.
+// The same block is used by SCOUT and INTAKE.
+const AP_CUSTOMER_STATUS = '13';
+const AP_FREE_MAIL = ['gmail.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'yahoo.ca', 'live.com', 'icloud.com', 'rogers.com', 'bell.net', 'sympatico.ca', 'telus.net', 'shaw.ca', 'me.com', 'aol.com'];
+
+async function apPost(worker, token, body, route = '') {
+  const res = await fetch(`https://${worker}.ben-a90.workers.dev/${route}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error((data && (data.message || data.error)) || `${worker} ${res.status}`);
+  return data;
+}
+const apQuery = async (token, q) => {
+  const d = await apPost('netsuite', token, { method: 'POST', path: '/query/v1/suiteql', data: { q } });
+  if (!Array.isArray(d.items)) throw new Error('NetSuite search failed');
+  return d.items;
+};
+const apLinkId = async (token, nsId) => {
+  const rows = await apQuery(token, `SELECT custrecord_r_it_entity_pc_id FROM customrecord_r_it_entity_pc_ids WHERE custrecord_r_it_entity_record = '${nsId}' AND (custrecord_r_it_link IS NULL OR custrecord_r_it_link LIKE '%/company/directory/vendors/%')`);
+  return rows[0] ? String(rows[0].custrecord_r_it_entity_pc_id) : '';
+};
+
+const apPhone = v => String(v || '').replace(/\D/g, '').slice(-10);
+const apDomain = v => {
+  const s = String(v || '').toLowerCase().trim();
+  const host = s.includes('@') ? s.split('@').pop() : s.replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
+  return host && host.includes('.') && !AP_FREE_MAIL.includes(host) ? host : '';
+};
+
+// Procore companies that may already be this one: another NetSuite record with the same
+// phone or email/website domain, or a Procore company with a similar name.
+async function apCandidates(token, record, nsId) {
+  const found = new Map();
+  const phone = apPhone(record.phone);
+  const domains = [apDomain(record.email), apDomain(record.url)].filter(Boolean);
+  if (phone.length === 10 || domains.length) {
+    let last = 0;
+    for (let page = 0; page < 10; page++) {
+      const rows = await apQuery(token, `SELECT c.id AS id, c.companyname AS companyname, c.phone AS phone, c.email AS email, c.url AS url, l.custrecord_r_it_entity_pc_id AS pc FROM customer c, customrecord_r_it_entity_pc_ids l WHERE l.custrecord_r_it_entity_record = c.id AND (l.custrecord_r_it_link IS NULL OR l.custrecord_r_it_link LIKE '%/company/directory/vendors/%') AND c.id > ${last} ORDER BY c.id`);
+      for (const r of rows) {
+        if (String(r.id) === String(nsId) || !r.pc) continue;
+        const why = phone.length === 10 && apPhone(r.phone) === phone ? 'same phone'
+          : [apDomain(r.email), apDomain(r.url)].some(d => d && domains.includes(d)) ? 'same email or website domain' : '';
+        if (why) found.set(String(r.pc), { id: String(r.pc), name: r.companyname, why });
+      }
+      if (rows.length < 1000) break;
+      last = rows[rows.length - 1].id;
+    }
+  }
+  const word = String(record.companyname || '').split(/[^A-Za-z0-9']+/).find(w => w.length > 2 && !/^(the|and)$/i.test(w));
+  if (word) {
+    const rows = await apPost('procore', token, { method: 'GET', version: 'v1.0', path: `/vendors?company_id=562949953508586&filters[search]=${encodeURIComponent(word)}&per_page=20` });
+    for (const v of Array.isArray(rows) ? rows : []) if (!found.has(String(v.id))) found.set(String(v.id), { id: String(v.id), name: v.name, why: 'similar name' });
+  }
+  return [...found.values()].slice(0, 8);
+}
+
+// Moves a company and its contacts from Lead to Prospect in Act!. Never moves anything back.
+async function apMoveToProspect(token, nsId) {
+  const r = await apPost('act', token, { nsId: String(nsId), stage: 'PROSPECT' }, 'intake/stage');
+  if (!r.found) return 'Act!: no record for this company, so no stage was changed.';
+  const n = (r.company.moved ? 1 : 0) + r.contacts.filter(c => c.moved).length;
+  return n ? `Act!: moved ${n} lead record${n === 1 ? '' : 's'} to Prospect.` : `Act!: nothing was a lead (company is ${r.company.to || 'unset'}).`;
+}
+
+// Draws the offer into `box`. onLinked(procoreId) runs once the company exists.
+async function offerAddToProcore(box, nsId, token, onLinked) {
+  const say = (text, cls) => { const d = document.createElement('div'); d.textContent = text; d.className = cls || 'ap-note'; box.appendChild(d); return d; };
+  const button = (label, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.className = 'btn btn-ghost ap-btn'; b.onclick = () => { b.disabled = true; onClick(); };
+    box.appendChild(b); return b;
+  };
+  const stale = () => box.dataset.ns !== String(nsId);
+  box.dataset.ns = String(nsId);
+  box.textContent = '';
+  say('Checking whether this company is already in Procore…');
+  let record, candidates;
+  try {
+    record = (await apQuery(token, `SELECT companyname, phone, email, url, entitystatus FROM customer WHERE id = '${nsId}'`))[0];
+    if (!record) throw new Error('NetSuite record not found');
+    candidates = await apCandidates(token, record, nsId);
+  } catch (e) {
+    if (stale()) return;
+    box.textContent = '';
+    say('⚠ Could not check Procore: ' + e.message, 'ap-warn');
+    button('Try again', () => offerAddToProcore(box, nsId, token, onLinked));
+    return;
+  }
+  if (stale()) return;
+
+  const finish = async procoreId => {
+    say('✓ Procore company created.');
+    try {
+      const hit = await apPost('act', token, { kind: 'company', nsId: String(nsId), name: record.companyname }, 'intake/search');
+      if (hit.match) {
+        await apPost('act', token, { kind: 'company', choice: { action: 'use', id: hit.match.id }, record: { nsId: String(nsId), name: record.companyname, procoreId } }, 'intake/sync');
+        say('✓ Procore ID saved in Act!.');
+      }
+      say(await apMoveToProspect(token, nsId));
+    } catch (e) { say('⚠ Act! was not updated: ' + e.message, 'ap-warn'); }
+    onLinked(procoreId);
+  };
+  const waitForLink = async () => {
+    const note = say('Waiting for NetSuite to create it in Procore…');
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, 5000));
+      try { const id = await apLinkId(token, nsId); if (id) { note.remove(); return finish(id); } } catch (e) { /* try again */ }
+    }
+    note.textContent = 'NetSuite hasn’t created it yet. It can take a little longer.';
+    button('Check again', waitForLink);
+  };
+  const create = async () => {
+    if (String(record.entitystatus) === AP_CUSTOMER_STATUS) {
+      say('⚠ This record is already Customer in NetSuite but has no Procore link, and the automation only runs when a record changes to Customer. Ask an admin to look at it.', 'ap-warn');
+      return;
+    }
+    try {
+      await apPost('netsuite', token, { method: 'PATCH', path: `/customer/${nsId}`, data: { entitystatus: { id: AP_CUSTOMER_STATUS } } });
+    } catch (e) { say('⚠ NetSuite was not changed: ' + e.message, 'ap-warn'); return; }
+    await waitForLink();
+  };
+
+  box.textContent = '';
+  if (candidates.length) {
+    say('⚠ This company may already be in Procore:', 'ap-warn');
+    candidates.forEach(c => say(`• ${c.name} (${c.why})`));
+    say('If one of these is the same company, don’t add it — ask an admin to link it.');
+    button('None of these — add it to Procore', create);
+  } else {
+    say('This company isn’t in Procore. Adding it sets its NetSuite record to Customer, which creates it in Procore.');
+    button('Add to Procore', create);
+  }
+}
+
+// After a bid reaches the board, a lead becomes a prospect in Act!. Never blocks the submit.
+async function moveClientToProspect(nsId) {
+  if (!nsId) return;
+  let line = document.getElementById('act-stage-note');
+  if (!line) {
+    line = bpEl('div', '', 'bp-note');
+    line.id = 'act-stage-note';
+    document.getElementById('submit-status').insertAdjacentElement('afterend', line);
+  }
+  try { line.textContent = await apMoveToProspect(scoutAuthToken, nsId); }
+  catch (e) { line.textContent = '⚠ Act! stage was not updated: ' + e.message; }
+}
+
 function selectClient(name, nsId, procoreId) {
   selectedClient = name;
   selectedClientNSID = nsId || '';
@@ -1907,33 +2389,9 @@ function selectClient(name, nsId, procoreId) {
   checkClientBlacklist(name, selectedClientNSID);
   loadClientPayment(selectedClientNSID);
 
-  // Fetch Procore company ID from NetSuite if not already populated. This is
-  // NOT a field on the customer record itself - it lives in a separate custom
-  // record (customrecord_r_it_entity_pc_ids) cross-referenced by customer id,
-  // same as findProcoreVendorIdForCustomer() below. The old version fetched
-  // /customer/{id} directly, which structurally can never return this field -
-  // confirmed live: NetSuite has the Procore ID for plenty of customers whose
-  // bids still went out with a blank Procore company, this was why.
-  if(nsId && !procoreId) {
-    fetch('https://netsuite.ben-a90.workers.dev', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken},
-      body: JSON.stringify({
-        method: 'POST',
-        path: '/query/v1/suiteql',
-        data: { q: `SELECT custrecord_r_it_entity_pc_id FROM customrecord_r_it_entity_pc_ids WHERE custrecord_r_it_entity_record = '${nsId}' AND (custrecord_r_it_link IS NULL OR custrecord_r_it_link LIKE '%/company/directory/vendors/%')` }
-      })
-    })
-    .then(r => r.json())
-    .then(d => {
-      const pcId = d?.items?.[0]?.custrecord_r_it_entity_pc_id;
-      if(pcId) {
-        selectedClientProcoreID = String(pcId);
-        console.log('Procore company ID fetched:', selectedClientProcoreID);
-      }
-    })
-    .catch(e => console.error('Failed to fetch Procore company ID:', e));
-  }
+  // Find the Procore company (not a field on the NetSuite customer itself - it lives in
+  // customrecord_r_it_entity_pc_ids) and load that company's Procore contacts.
+  resolveProcoreCompany(selectedClientNSID, procoreId);
 }
 
 // ---------- existing NetSuite contacts for the selected client ----------
@@ -1971,6 +2429,7 @@ function renderExistingContactsInfo() {
 // when they're not already on file for this client (matched by email, or by
 // first+last name if no email is given).
 function checkNewContactCandidate() {
+  if (procoreContactsState === 'ok') matchBidContact();
   const actionEl = document.getElementById('add-contact-action');
   const fname = document.getElementById('f-fname').value.trim();
   const lname = document.getElementById('f-lname').value.trim();
@@ -2014,6 +2473,66 @@ async function procoreCall(method, path, data, contentType) {
   if (!res.ok || !body) throw new Error('Procore ' + method + ' ' + res.status);
   return body;
 }
+// Reads a new bid back and attaches the customer and primary contact if they aren't on it.
+// Procore accepts customer_company_id and primary_contact_id (and silently ignores the
+// nested object forms); the contact must belong to the bid's customer company. Never
+// throws: the bid already exists, and failing here would invite a second one.
+async function ensureBidParties(bidId, companyId, contactId) {
+  const path = `/estimating/bid_board_projects/${bidId}`;
+  const read = async () => {
+    const bid = (await procoreCall('GET', path))?.data;
+    return {
+      customer: Boolean(companyId) && String(bid?.customer_company?.id || '') === String(companyId),
+      contact: Boolean(contactId) && String(bid?.primary_contact?.id || '') === String(contactId)
+    };
+  };
+  const patch = async data => {
+    try { await procoreCall('PATCH', path, data, 'application/merge-patch+json'); }
+    catch (e) { console.error('Procore bid update failed:', e); }
+  };
+  try {
+    let state = await read();
+    if (!state.customer && companyId) { await patch({ customer_company_id: String(companyId) }); state = await read(); }
+    if (state.customer && !state.contact && contactId) { await patch({ primary_contact_id: String(contactId) }); state = await read(); }
+    return state;
+  } catch (e) {
+    console.error('Procore bid check failed:', e);
+    return { customer: false, contact: false };
+  }
+}
+
+// Creates the Bid Board bid. This was the Power Automate "SCOUT - Create Bid" flow
+// (PROCORE_FLOW_URL); it sends the same fields to the same Procore worker, and returns
+// the same shape. Values are sent as strings, blank when empty, as the flow sent them.
+// Unlike the flow, a failed create is not retried automatically, because a create that
+// succeeded but timed out would then make a second bid.
+// The flow sent the customer as customer_company: { id }, which Procore silently ignores,
+// so its bids had no customer. The field Procore accepts is customer_company_id.
+async function createProcoreBid(payload) {
+  const text = v => String(v ?? '');
+  const addr = payload.projaddr || {};
+  try {
+    const body = await procoreCall('POST', '/estimating/bid_board_projects', {
+      name: text(payload.projname),
+      description: text(payload.notes),
+      status: 'TO_DO',
+      estimator_user_id: text(payload.estimator_procore_id),
+      due_date: payload.bid_due_date ? payload.bid_due_date + 'T12:00:00Z' : '',
+      customer_company_id: text(payload.procore_company_id),
+      address: {
+        street: text(addr.street), city: text(addr.city), state: text(addr.province),
+        zip: text(addr.postal), country: text(addr.country)
+      }
+    });
+    const id = text(body?.data?.id);
+    const done = id ? await ensureBidParties(id, text(payload.procore_company_id), text(payload.procore_contact_id)) : { customer: false, contact: false };
+    if (id) moveClientToProspect(payload.ns_customer_id);
+    return { status: 'success', procore_bid_id: id, customer_attached: done.customer, contact_attached: done.contact };
+  } catch (e) {
+    console.error('Procore bid create failed:', e);
+    return { status: 'error', procore_bid_id: '' };
+  }
+}
 async function applyStandardEstimateTerms(bidId) {
   try {
     const std = (await procoreCall('GET', `/estimating/bid_board_projects/${STANDARD_ESTIMATE_BID_ID}/proposals`)).data?.[0];
@@ -2037,7 +2556,7 @@ async function applyStandardEstimateTerms(bidId) {
 const STANDARD_TERMS_WARNING = '⚠ The standard estimate terms were NOT applied in Procore — add them manually or tell an admin.';
 
 async function addNewClientContact() {
-  const btn = document.querySelector('#add-contact-action button');
+  const btn = document.querySelector('#add-contact-action button') || document.createElement('button');
   if (!btn || !selectedClientNSID) return;
   const fname = document.getElementById('f-fname').value.trim();
   const lname = document.getElementById('f-lname').value.trim();
@@ -2087,7 +2606,7 @@ async function addNewClientContact() {
   // regardless of whether this succeeds, so failures here are non-fatal, but
   // the user still needs to SEE the outcome rather than it happening silently.
   if (contactId) {
-    syncNewContactToProcore(contactId, { fname, lname, email, phone, role });
+    await syncNewContactToProcore(contactId, { fname, lname, email, phone, role });
   }
 }
 
@@ -2114,7 +2633,7 @@ async function syncNewContactToProcore(nsContactId, contact) {
 
   let vendorId;
   try {
-    vendorId = await findProcoreVendorIdForCustomer(selectedClientNSID);
+    vendorId = selectedClientProcoreID || await findProcoreVendorIdForCustomer(selectedClientNSID);
   } catch (e) {
     showProcoreSyncStatus(`⚠ Could not check Procore link for this client: ${e.message}. Contact saved in NetSuite only.`, 'error');
     return;
@@ -2132,7 +2651,8 @@ async function syncNewContactToProcore(nsContactId, contact) {
     job_title: contact.role || undefined,
     is_active: true,
     is_employee: false,
-    vendor_id: Number(vendorId)
+    vendor_id: Number(vendorId),
+    default_permission_template_id: PC_CONTACT_PROJECT_TEMPLATE_ID
   };
 
   let pcBody;
@@ -2158,6 +2678,7 @@ async function syncNewContactToProcore(nsContactId, contact) {
 
   const procoreUserId = String(pcBody.id);
   const partyId = pcBody.party_id != null ? String(pcBody.party_id) : '';
+  addedProcoreContact(procoreUserId, contact);
 
   // Write the linkage back into NetSuite so it shows as connected there too
   // (per Ben: NetSuite-side link is enough for now, no ERP link expected on
@@ -2333,7 +2854,38 @@ function buildRuler(){
     .map(v=>`<span style="left:${v}%">${v}</span>`).join('');
 }
 
+// Why Submit can't be pressed yet, or '' when the client and contact are settled.
+function partyLockReason() {
+  const client = document.getElementById('f-client').value.trim();
+  if (!client || !selectedClientNSID || selectedClient !== client) return 'Select the client from the list to submit.';
+  if (clientFlags.priority || document.getElementById('push-to-bid').checked) {
+    if (!selectedClientProcoreID) return 'Choose the client’s Procore company to submit to the bid board.';
+    if (!selectedBidContactId) return 'Choose the primary contact to submit to the bid board.';
+  } else if (!bpVal('f-fname') || !(bpVal('f-email') || bpVal('f-phone'))) {
+    return 'Fill in the main contact (first name, and an email or phone) to submit.';
+  }
+  return '';
+}
+
 function checkSubmitGate(){
+  checkScoreGate();
+  const btn = document.getElementById('submit-btn');
+  if (!btn) return;
+  let note = document.getElementById('submit-lock-note');
+  if (!note) {
+    note = bpEl('div', '', 'bp-warn');
+    note.id = 'submit-lock-note';
+    btn.parentElement.insertAdjacentElement('beforebegin', note);
+  }
+  const reason = partyLockReason();
+  note.textContent = reason;
+  if (reason || window._lastProcoreBidId) btn.disabled = true;
+}
+['input', 'change'].forEach(ev => document.addEventListener(ev, e => {
+  if (e.target.matches('#f-client, #f-fname, #f-lname, #f-email, #f-phone, #push-to-bid')) checkSubmitGate();
+}));
+
+function checkScoreGate(){
   const gateBox = document.getElementById('low-tier-confirm');
   const submitBtn = document.getElementById('submit-btn');
   const pushToBid = document.getElementById('push-to-bid');
@@ -2437,18 +2989,175 @@ document.getElementById('push-to-bid').addEventListener('change',function(){
   this.dataset.touched='true';
 });
 
+// Parse with Claude. This used to go through a Power Automate flow (PARSE_URL), which
+// looked up the client's past RFQs in the Excel sheet and called the scout worker with
+// the prompt below. SCOUT now does both itself: history comes from CRM (read-only,
+// signed-in user's token), and the scout worker is called directly with the same prompt.
+const SCOUT_WORKER_URL = 'https://scout.ben-a90.workers.dev';
+const CRM_RFQ_HISTORY_URL = 'https://crm-worker.ben-a90.workers.dev/companies/rfq-history';
+
+// One line per past RFQ, newest first, in the same shape the Power Automate flow built.
+// Never blocks the parse: if CRM can't be reached or doesn't know the client, Claude
+// just gets no history, as it did for a client with no rows in the Excel sheet.
+async function fetchClientHistory(client) {
+  try {
+    const picked = typeof selectedClient === 'undefined' || selectedClient === client;
+    const id = picked && selectedClientNSID ? 'ns_id=' + encodeURIComponent(selectedClientNSID)
+      : picked && selectedClientProcoreID ? 'procore_vendor_id=' + encodeURIComponent(selectedClientProcoreID)
+      : 'name=' + encodeURIComponent(client || '');
+    const res = await fetch(`${CRM_RFQ_HISTORY_URL}?${id}&limit=30`, {
+      headers: { 'Authorization': 'Bearer ' + scoutAuthToken }
+    });
+    if (!res.ok) { console.warn('CRM client history unavailable:', res.status); return ''; }
+    const data = await res.json();
+    if (!data?.found || !Array.isArray(data.rfqs)) return '';
+    return data.rfqs.map(r =>
+      `Project: ${r.project_name || ''} | Tier: ${r.tier || ''} | Score: ${r.total_score ?? ''} | Status: ${r.status || ''}${r.bid_stage ? ' (' + r.bid_stage + ')' : ''} | Submitted: ${r.submitted_at || ''}`
+    ).join('\n');
+  } catch (e) {
+    console.warn('CRM client history failed (non-blocking):', e);
+    return '';
+  }
+}
+
+function buildParsePrompt(email, client, clientHistory) {
+  const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, so "Jan 15" lands in the right year
+  return `Today's date is ${today}. A date given without a year means the next such date after today.
+
+You are an RFQ analyst for Einbau Services Ltd., a custom architectural millwork installation company based in Whitby, Ontario.
+
+KEY CONTEXT ABOUT EINBAU:
+- PRIMARY markets (core regions, no travel concern): GTA, Muskoka, Calgary, Vancouver, Maritimes (NS, NB, PEI, NL)
+- SECONDARY markets (reachable, moderate mobilization): rest of Alberta, rest of BC, rest of Ontario outside GTA/Muskoka, Quebec, the Prairies
+- OUT OF REGION: Territories, truly remote locations
+- Key premium Toronto submarkets: Yorkdale Mall, Oakridge Mall, Yorkville, Forest Hill, Rosedale, Hogg's Hollow, Bridle Path — flag these as high-value luxury/retail opportunities
+- 6am start times are completely standard — never flag as a concern
+- Starting AFTER 8am in Toronto is a concern (commuting/parking)
+- Overtime for nights and Saturdays, double time Sundays and holidays
+- Einbau does NOT self-perform union work
+- Core scope: millwork installation, supply & install, retail rollouts, commercial fit-outs, high-end residential
+- Fabrication-only scopes (no install) are outside core scope
+- National retail rollouts are high-value opportunities
+
+PROJECT NAMING CONVENTION:
+Generate projname following this exact format: [Province/State abbreviation] – [Client Name] – [Project Description]
+Project Description should identify the venue, store, or location as succinctly as possible using common abbreviations where applicable.
+Common abbreviations: WEM = West Edmonton Mall, YD = Yorkdale, HR = Holt Renfrew, HBC = Hudson's Bay Company, T1/T3 = Terminal 1/Terminal 3, RCP = Rideau Centre Place, EM = Eaton's Montreal.
+For residential: use street number and street name only.
+Maximum 79 characters total for the entire project name.
+For well-known public venues (major malls, airports, landmarks, national retail chains), you may fill in the full civic address including postal code from your training knowledge if you are confident it is correct. For unknown or ambiguous locations, only use what is explicitly stated in the email.
+Examples:
+- ON – Trisect Construction – Plaza Premium YYZ T1
+- AB – ABC Group – Zellers Moosetrack Mall
+- ON – Chagall – IGA Valleyview
+- BC – Luxury Homes Ltd – 1234 Marine Dr
+
+Client history for ${client}:
+${clientHistory}
+
+RFQ Email:
+${email}
+
+Return this exact JSON structure:
+{"client":"company name","fname":"first name","lname":"last name","role":"their role","phone":"phone","email":"email","enduser":"end user if different","projname":"project name following naming convention above, max 79 chars","projaddr":{"street":"street address","city":"city","province":"province or state code","postal":"postal or zip code","country":"country, default Canada"},"bid_received_date":"YYYY-MM-DD or empty","bid_due_date":"YYYY-MM-DD or empty","suggested_notes":"brief opportunity summary including value signals","suggested_risks":"specific red flags only — do not flag standard industry practices like 6am starts or core region locations — do not invent client history not present in the email or client history provided"}
+
+CRITICAL: Only extract information explicitly stated in the email. Never invent project addresses, venue names, client history, or relationship details. If information is missing, leave the field empty.
+
+Return only raw JSON. No markdown, no code fences, no backticks, no explanation.`;
+}
+
+// Returns { response: {ok, status}, text } — the same two things the old Power Automate
+// call gave parseRFQ. The scout worker answers 200 even when Anthropic returned an
+// error, so an error body is reported as a failure here.
+async function runParse(email, client) {
+  const history = await fetchClientHistory(client);
+  const res = await fetch(SCOUT_WORKER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+    body: JSON.stringify({ messages: [{ role: 'user', content: buildParsePrompt(email, client, history) }] })
+  });
+  const raw = await res.text();
+  if (!res.ok) return { response: { ok: false, status: res.status }, text: raw };
+  let data = null;
+  try { data = JSON.parse(raw); } catch (e) { return { response: { ok: false, status: res.status }, text: raw }; }
+  if (data?.error) return { response: { ok: false, status: res.status }, text: typeof data.error === 'string' ? data.error : (data.error.message || JSON.stringify(data.error)) };
+  const out = data?.content?.[0]?.text;
+  if (typeof out !== 'string') return { response: { ok: false, status: res.status }, text: raw };
+  return { response: { ok: true, status: res.status }, text: out };
+}
+
+// Parse no longer needs a client picked first. SCOUT asks Claude who is requesting the
+// quote, then matches that to a NetSuite client: first by the sender's email on a
+// NetSuite contact, then by exact company name. Anything less certain is left for the
+// user to pick, and Submit stays locked until they do.
+async function identifyClient(email) {
+  const prompt = `Einbau Services Ltd. (a millwork installer) received the request for quote below. Identify the company asking Einbau for the quote: usually the sender's own company, from their signature or email domain, and not the end user or retail brand unless that company is the one asking. Never answer Einbau.
+
+Return only raw JSON: {"client":"company name or empty","sender_email":"sender's email address or empty"}
+
+RFQ Email:
+${email}`;
+  try {
+    const res = await fetch(SCOUT_WORKER_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] })
+    });
+    const data = await res.json();
+    const out = JSON.parse(data.content[0].text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+    return { name: String(out.client || '').trim(), email: String(out.sender_email || '').trim().toLowerCase() };
+  } catch (e) {
+    console.warn('Could not identify the client from the email:', e);
+    return { name: '', email: '' };
+  }
+}
+
+const clientKey = n => String(n || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ')
+  .replace(/\b(inc|incorporated|ltd|limited|corp|corporation|co|llc|lp|ulc)\b/g, ' ').replace(/\s+/g, ' ').trim();
+
+async function matchClientFromEmail(found) {
+  if (found.email) {
+    try {
+      const res = await fetch('https://netsuite.ben-a90.workers.dev', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+        body: JSON.stringify({ method: 'POST', path: '/query/v1/suiteql',
+          data: { q: `SELECT company FROM contact WHERE LOWER(email) = '${found.email.replace(/'/g, "''")}' AND isinactive = 'F'` } })
+      });
+      const ids = [...new Set(((await res.json()).items || []).map(r => String(r.company || '')).filter(Boolean))];
+      const hit = ids.length === 1 && allClients.find(c => String(c.id) === ids[0]);
+      if (hit) return hit;
+    } catch (e) { console.warn('Contact lookup by email failed:', e); }
+  }
+  const key = clientKey(found.name);
+  const exact = key ? allClients.filter(c => clientKey(c.name) === key) : [];
+  return exact.length === 1 ? exact[0] : null;
+}
+
 async function parseRFQ(){
   const email=document.getElementById('rfq-email').value.trim();
   if(!email){alert('Paste an RFQ email first.');return;}
-  const client=document.getElementById('f-client').value.trim();
-  if(!client){alert('Enter or select a client before parsing.');return;}
+  let client=document.getElementById('f-client').value.trim();
   const btn=document.getElementById('parse-btn');
   const status=document.getElementById('parse-status');
   btn.disabled=true;
   showLoading(status, undefined, 30, 'Parsing…'); // Claude at the CRT, seasonal lines
   try{
-    const response=await fetch(PARSE_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email_text:email,client_name:client})});
-    const text=await response.text();
+    let clientNote='';
+    if(!client){
+      const found=await identifyClient(email);
+      const hit=await matchClientFromEmail(found);
+      if(hit){
+        selectClient(hit.name, hit.id, hit.procoreId);
+        client=hit.name;
+        clientNote=` Client set to ${hit.name} — check it.`;
+      } else if(found.name){
+        client=found.name;
+        document.getElementById('f-client').value=found.name;
+        clientNote=` Claude read the client as "${found.name}" — pick the matching one from the client list, or use New Company.`;
+      } else {
+        clientNote=' Claude could not tell who the client is — pick it from the client list.';
+      }
+    }
+    const {response, text} = await runParse(email, client);
     // Surface the *actual* failure instead of one generic message for every
     // possible cause — a bad HTTP status, an unparseable body (e.g. an
     // Anthropic credit/rate-limit error passed through as plain text), and a
@@ -2492,7 +3201,7 @@ async function parseRFQ(){
     if(data.suggested_risks) document.getElementById('f-risks').value=data.suggested_risks;
     if(data.bid_received_date) document.getElementById('f-date').value=data.bid_received_date;
     if(data.bid_due_date) document.getElementById('f-bid-due-date').value=data.bid_due_date;
-    status.textContent='✓ Parsed — review and adjust before submitting.';
+    status.textContent='✓ Parsed — review and adjust before submitting.'+clientNote;
     updateScore(); // also re-asserts the CRM blacklist lock
 
   if(data.bid_due_date) checkPipelineConflict(data.bid_due_date);
@@ -2627,6 +3336,8 @@ async function submitRFQ(){
   if(!client){alert('Client name is required.');return;}
   if(!validateClientSelected(client)){return;}
   if(!validateEstimatorForProcore(clientFlags.priority||document.getElementById('push-to-bid')?.checked)){return;}
+  if(!validateBidParties(clientFlags.priority||document.getElementById('push-to-bid')?.checked)){return;}
+  if(window._lastProcoreBidId){alert('This request already has a Procore bid. Use "Clear form" before submitting another.');return;}
   const btn=document.getElementById('submit-btn');
   const status=document.getElementById('submit-status');
   btn.disabled=true;
@@ -2672,6 +3383,8 @@ async function submitRFQ(){
     submitted_by:currentSubmitter(),
     ns_customer_id:selectedClientNSID,
     procore_company_id:selectedClientProcoreID,
+    procore_contact_id:selectedBidContactId,
+    procore_link_manual:procoreCompanyState==='chosen',
     copilot_summary:await getCopilotSummary()
   };
   // CRM gets the honest record (real scored tier, nothing in the override fields).
@@ -2700,20 +3413,21 @@ async function submitRFQ(){
  const excelPromise = fetch(SUBMIT_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const nsPromise = fetch(NETSUITE_FLOW_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const procorePromise = payload.push_to_bid
-    ? fetch(PROCORE_FLOW_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+    ? createProcoreBid(payload)
     : Promise.resolve(null);
 
   const [excelRes, nsRes, procoreRes] = await Promise.allSettled([
     excelPromise.then(r => r.json()),
     nsPromise.then(r => r.json()),
-    procorePromise.then(r => r ? r.json() : null)
+    procorePromise
   ]);
 
   const excelOk = excelRes.status === 'fulfilled' && excelRes.value?.ItemInternalId !== undefined;
   const nsOk = nsRes.status === 'fulfilled' && nsRes.value?.status === 'success' && !!nsRes.value?.ns_opportunity_id;  if(nsRes.value?.ns_opportunity_id) {   window._lastNSOpportunityId = nsRes.value.ns_opportunity_id;   console.log('NS Opportunity ID:', window._lastNSOpportunityId); }
-  const procoreOk = !payload.push_to_bid || (
+  const procoreOk = !payload.push_to_bid || Boolean(
     procoreRes.status === 'fulfilled' &&
-    procoreRes.value?.procore_bid_id
+    procoreRes.value?.procore_bid_id &&
+    procoreRes.value.customer_attached && procoreRes.value.contact_attached
   );
 
   if(procoreRes.value?.procore_bid_id) {
@@ -2773,7 +3487,9 @@ const nsId = window._lastNSOpportunityId;
   } else {
     status.textContent = '⚠ Some destinations failed — see indicators below.';
   }
-if(!allOk) btn.disabled=false;
+// Once the bid exists, Submit stays off: pressing it again would make a second bid.
+if(!allOk && !procoreRes.value?.procore_bid_id) btn.disabled=false;
+if(!procoreOk && procoreRes.value?.procore_bid_id) openBidFix();
 if(allOk) {
   document.getElementById('submit-btn').disabled = true;
   document.getElementById('submit-btn').style.opacity = '0.4';
@@ -2940,6 +3656,7 @@ Respond with a short bullet list of learnings only, or NONE.`;
 
 async function retryDest(dest) {
   const payload = window._lastSubmitPayload;
+  if(dest === 'procore' && window._lastProcoreBidId) { openBidFix(); return; }
   if(!payload) { alert('No previous submission found — please resubmit.'); return; }
   const btn = document.getElementById('dest-' + dest + '-retry');
   const iconEl = document.getElementById('dest-' + dest + '-icon');
@@ -2948,10 +3665,12 @@ async function retryDest(dest) {
   if(iconEl) iconEl.textContent = '⏳';
   if(el) el.className = 'dest-indicator pending';
 
+  if(dest === 'procore') { payload.procore_company_id = selectedClientProcoreID; payload.procore_contact_id = selectedBidContactId; }
+
   let url;
   if(dest === 'excel') url = SUBMIT_URL;
   else if(dest === 'netsuite') url = NETSUITE_FLOW_URL;
-  else if(dest === 'procore') url = PROCORE_FLOW_URL;
+  else if(dest === 'procore') url = 'direct';
 
   if(!url) {
     if(iconEl) iconEl.textContent = '✗';
@@ -2961,8 +3680,9 @@ async function retryDest(dest) {
   }
 
   try {
-    const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
-    const data = await r.json();
+    const data = dest === 'procore'
+      ? await createProcoreBid(payload)
+      : await (await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})).json();
 
     let ok = false;
     if(dest === 'excel') {
@@ -2987,7 +3707,8 @@ async function retryDest(dest) {
         }
       }
     } else if(dest === 'procore') {
-      ok = !!data?.procore_bid_id;
+      ok = !!(data?.procore_bid_id && data.customer_attached && data.contact_attached);
+      if(data?.procore_bid_id && !ok) setTimeout(openBidFix, 0);
       if(data?.procore_bid_id) {
         window._lastProcoreBidId = data.procore_bid_id;
         document.getElementById('id-procore').innerHTML = `<a href="https://us02.procore.com/562949953508586/company/estimating/bid_board/projects/${data.procore_bid_id}" target="_blank" style="color:var(--green);text-decoration:none;font-size:11px;">↗ Open in Procore</a>`;        document.getElementById('record-ids').style.display = 'flex';
@@ -3027,6 +3748,9 @@ async function retryDest(dest) {
   }
 }
 function clearForm(){
+  document.getElementById('act-stage-note')?.remove();
+  closeBidFix();
+  resetBidParties();
   ['f-fname','f-lname','f-phone','f-email','f-enduser','f-projname','f-projstreet','f-projcity','f-projprovince','f-projpostal','f-notes','f-risks','f-override','f-approver'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('f-client').value='';
   const countryEl=document.getElementById('f-projcountry'); if(countryEl) countryEl.value='Canada';
@@ -3266,5 +3990,17 @@ function initEstimatorField(){
 </div>
 <!-- /#screen-app -->
 
+<div id="bid-fix" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center;">
+  <div style="background:var(--bg-card);border:1px solid var(--red-border);border-radius:12px;max-width:520px;width:92%;max-height:85vh;overflow-y:auto;padding:24px;color:var(--text-primary);">
+    <strong>The bid was created, but it is missing its company or contact.</strong>
+    <div class="bp-note">Check both below, then attach them to the same bid. This does not create a second bid.</div>
+    <div id="bid-fix-pickers" style="margin-top:10px;"></div>
+    <div id="bid-fix-status" class="bp-warn"></div>
+    <div style="display:flex;gap:8px;margin-top:14px;">
+      <button type="button" class="btn btn-green" onclick="attachBidParties()">Attach to bid</button>
+      <button type="button" class="btn btn-ghost" onclick="closeBidFix()">Close</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
