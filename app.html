@@ -839,6 +839,27 @@ function showScoutAccessDenied() {
   document.getElementById('scout-user-badge').style.display = 'none';
 }
 
+// Accounts whose job role is CRM can look around SCOUT but not change anything
+// (Ben, 2026-12-17). This locks the screen; it is not a server-side permission.
+function isViewOnly() {
+  const u = scoutCurrentUser || {};
+  return ((u.appJobRoles && u.appJobRoles.SCOUT) || u.jobRole) === 'crm';
+}
+function applyViewOnly() {
+  const app = document.getElementById('screen-app');
+  const locked = isViewOnly();
+  app.inert = locked;
+  let note = document.getElementById('view-only-note');
+  if (locked && !note) {
+    note = document.createElement('div');
+    note.id = 'view-only-note';
+    note.textContent = 'View only — your account can look around SCOUT, but not submit, decline or change anything.';
+    note.style.cssText = 'margin:12px auto;max-width:900px;padding:10px 14px;border:1px solid var(--border-color);border-radius:var(--radius-sm);text-align:center;font-size:12px;color:var(--text-secondary);';
+    app.prepend(note);
+  }
+  if (!locked && note) note.remove();
+}
+
 function showScoutApp() {
   // Additive to the login check above — see auth-worker/README.md, "The user
   // object, and the apps field". Fail-closed: auth-worker always returns `apps`
@@ -860,7 +881,8 @@ function showScoutApp() {
   initAppSwitcher(); // re-render now that we know who's logged in — affects the PUNCH link
   startFestive();
   initScoutApp();
-  initRfqRef(); // after the access-check above — a denied user should never trigger a mint call
+  applyViewOnly();
+  if (!isViewOnly()) initRfqRef(); // after the access-check above — a denied user should never trigger a mint call
 }
 
 async function doScoutLogin(e) {
@@ -2215,6 +2237,8 @@ async function attachBidParties() {
   if (!id || !selectedClientProcoreID || !selectedBidContactId) { status.textContent = 'Choose both a company and a contact first.'; return; }
   status.textContent = 'Attaching…';
   const done = await ensureBidParties(id, selectedClientProcoreID, selectedBidContactId);
+  if (done.customer && procoreCompanyState === 'chosen') reportHandPickedCompany({ nsId: selectedClientNSID, nsName: selectedClient,
+    vendorId: selectedClientProcoreID, vendorName: procoreCompanyName, projectName: document.getElementById('f-projname').value });
   if (!done.customer || !done.contact) {
     status.textContent = `⚠ The ${!done.customer ? 'company' : 'contact'} still didn’t attach. Try again, or set it on the bid in Procore.`;
     return;
@@ -2363,6 +2387,33 @@ async function offerAddToProcore(box, nsId, token, onLinked) {
   } else {
     say('This company isn’t in Procore. Adding it sets its NetSuite record to Customer, which creates it in Procore.');
     button('Add to Procore', create);
+  }
+}
+
+// A Procore company picked by hand isn't linked in NetSuite, so someone should check it.
+// It goes on CRM's Admin review list once it is on a bid. Never blocks the submit.
+const CRM_REVIEW_URL = 'https://crm-worker.ben-a90.workers.dev/review-items';
+async function reportHandPickedCompany({ nsId, nsName, vendorId, vendorName, projectName }) {
+  if (!nsId || !vendorId) return;
+  try {
+    const linked = await apLinkId(scoutAuthToken, nsId).catch(() => '');
+    if (linked === String(vendorId)) return; // NetSuite already says the same
+    const details = { ns_name: nsName, ns_customer_id: String(nsId), procore_name: vendorName, procore_vendor_id: String(vendorId) };
+    if (linked) details['NetSuite links to Procore id'] = linked;
+    const res = await fetch(CRM_REVIEW_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+      body: JSON.stringify({ type: 'procore_company_link', key: `ns:${nsId}:pc:${vendorId}`,
+        summary: `${nsName}: Procore company "${vendorName || vendorId}" was picked by hand in SCOUT`,
+        details, project_name: projectName || null })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.reason || data.detail || data.error || 'HTTP ' + res.status);
+  } catch (e) {
+    console.warn('Review item not saved:', e);
+    const line = bpEl('div', '⚠ The hand-picked Procore company wasn’t added to the review list: ' + e.message, 'bp-note');
+    line.id = 'review-note';
+    document.getElementById('review-note')?.remove();
+    document.getElementById('submit-status').insertAdjacentElement('afterend', line);
   }
 }
 
@@ -2527,6 +2578,8 @@ async function createProcoreBid(payload) {
     const id = text(body?.data?.id);
     const done = id ? await ensureBidParties(id, text(payload.procore_company_id), text(payload.procore_contact_id)) : { customer: false, contact: false };
     if (id) moveClientToProspect(payload.ns_customer_id);
+    if (done.customer && payload.procore_link_manual) reportHandPickedCompany({ nsId: payload.ns_customer_id, nsName: payload.client,
+      vendorId: payload.procore_company_id, vendorName: procoreCompanyName, projectName: payload.projname });
     return { status: 'success', procore_bid_id: id, customer_attached: done.customer, contact_attached: done.contact };
   } catch (e) {
     console.error('Procore bid create failed:', e);
@@ -3327,6 +3380,7 @@ function updateRfqRefBadge() {
 }
 
 async function submitRFQ(){
+  if(isViewOnly()) return;
   const client=document.getElementById('f-client').value.trim();
   if(!client){alert('Client name is required.');return;}
   if(!validateClientSelected(client)){return;}
@@ -3496,6 +3550,7 @@ if(allOk) {
 }
 }
 async function declineRFQ(){
+  if(isViewOnly()) return;
   const client=document.getElementById('f-client').value.trim();
   if(!client){alert('Client name is required.');return;}
   if(!validateClientSelected(client)){return;}
@@ -3743,6 +3798,7 @@ async function retryDest(dest) {
 }
 function clearForm(){
   document.getElementById('act-stage-note')?.remove();
+  document.getElementById('review-note')?.remove();
   closeBidFix();
   resetBidParties();
   ['f-fname','f-lname','f-phone','f-email','f-enduser','f-projname','f-projstreet','f-projcity','f-projprovince','f-projpostal','f-notes','f-risks','f-override','f-approver'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
