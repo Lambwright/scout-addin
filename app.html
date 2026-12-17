@@ -470,7 +470,7 @@
       </div>
 
       <div class="toggle-row" id="push-toggle-row">
-        <input type="checkbox" class="toggle" id="push-to-bid" onchange="updateScore()">
+        <input type="checkbox" class="toggle" id="push-to-bid" onchange="this.dataset.touched='true';updateScore()">
         <label class="toggle-label" for="push-to-bid">Push to bid board</label>
         <span class="toggle-hint">Auto-checked at Tier A, B or C — override manually</span>
       </div>
@@ -2858,14 +2858,13 @@ function buildRuler(){
 function partyLockReason() {
   const client = document.getElementById('f-client').value.trim();
   if (!client || !selectedClientNSID || selectedClient !== client) return 'Select the client from the list to submit.';
-  if (clientFlags.priority || document.getElementById('push-to-bid').checked) {
-    if (!selectedClientProcoreID) return 'Choose the client’s Procore company to submit to the bid board.';
-    if (!selectedBidContactId) return 'Choose the primary contact to submit to the bid board.';
-  } else if (!bpVal('f-fname') || !(bpVal('f-email') || bpVal('f-phone'))) {
-    return 'Fill in the main contact (first name, and an email or phone) to submit.';
-  }
+  // Submit always means a quote is wanted. Not wanting one is a decline.
+  if (!clientFlags.priority && !document.getElementById('push-to-bid').checked) return NO_PUSH_REASON;
+  if (!selectedClientProcoreID) return 'Choose the client’s Procore company to submit to the bid board.';
+  if (!selectedBidContactId) return 'Choose the primary contact to submit to the bid board.';
   return '';
 }
+const NO_PUSH_REASON = 'Tick “Push to bid board” to submit. If no quote is needed, use “Decline to bid”.';
 
 function checkSubmitGate(){
   checkScoreGate();
@@ -2984,10 +2983,6 @@ function updateScore(){
   document.getElementById('section-scores').innerHTML=sectionScores.map((s,i)=>`S${i+1}: <strong>${s}</strong>`).join('<br>');
   checkSubmitGate();
 }
-
-document.getElementById('push-to-bid').addEventListener('change',function(){
-  this.dataset.touched='true';
-});
 
 // Parse with Claude. This used to go through a Power Automate flow (PARSE_URL), which
 // looked up the client's past RFQs in the Excel sheet and called the scout worker with
@@ -3335,8 +3330,9 @@ async function submitRFQ(){
   const client=document.getElementById('f-client').value.trim();
   if(!client){alert('Client name is required.');return;}
   if(!validateClientSelected(client)){return;}
-  if(!validateEstimatorForProcore(clientFlags.priority||document.getElementById('push-to-bid')?.checked)){return;}
-  if(!validateBidParties(clientFlags.priority||document.getElementById('push-to-bid')?.checked)){return;}
+  if(!clientFlags.priority && !document.getElementById('push-to-bid')?.checked){alert(NO_PUSH_REASON);return;}
+  if(!validateEstimatorForProcore(true)){return;}
+  if(!validateBidParties(true)){return;}
   if(window._lastProcoreBidId){alert('This request already has a Procore bid. Use "Clear form" before submitting another.');return;}
   const btn=document.getElementById('submit-btn');
   const status=document.getElementById('submit-status');
@@ -3508,8 +3504,6 @@ async function declineRFQ(){
     document.getElementById('f-decline-reason')?.focus();
     return;
   }
-  // (a decline never pushes to Procore, so a priority client's forced checkbox must not block it)
-  if(!validateEstimatorForProcore(!clientFlags.priority&&document.getElementById('push-to-bid')?.checked)){return;}
   const btn=document.getElementById('decline-btn');
   const status=document.getElementById('submit-status');
   btn.disabled=true;
@@ -3773,6 +3767,7 @@ function clearForm(){
   CRITERIA.forEach(c=>{const el=document.getElementById('crit-'+c.id);if(el)el.value='';});
   DISQUALIFIERS.forEach((_,i)=>{const cb=document.getElementById('disq-'+i);if(cb)cb.checked=false;const w=document.getElementById('disq-wrap-'+i);if(w)w.classList.remove('triggered');});
   document.getElementById('push-to-bid').checked=false;
+  document.getElementById('push-to-bid').dataset.touched='';
   document.getElementById('rfq-email').value='';
   document.getElementById('parse-status').textContent='';
   document.getElementById('copilot-input').placeholder = 'Ask Claude about this RFQ…';
