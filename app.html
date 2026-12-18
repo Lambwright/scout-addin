@@ -597,9 +597,9 @@
         <span id="submit-status" class="status-msg"></span>
       </div>
       <div class="dest-status" id="dest-status" style="display:none">
-        <div class="dest-indicator pending" id="dest-excel">
-          <span id="dest-excel-icon">⏳</span> Excel
-          <button id="dest-excel-retry" onclick="retryDest('excel')" style="display:none;font-size:10px;padding:2px 6px;margin-left:4px;background:none;border:1px solid var(--red-border);color:var(--red);border-radius:4px;cursor:pointer;">Retry</button>
+        <div class="dest-indicator pending" id="dest-crm">
+          <span id="dest-crm-icon">⏳</span> CRM
+          <button id="dest-crm-retry" onclick="retryDest('crm')" style="display:none;font-size:10px;padding:2px 6px;margin-left:4px;background:none;border:1px solid var(--red-border);color:var(--red);border-radius:4px;cursor:pointer;">Retry</button>
         </div>
         <div class="dest-indicator pending" id="dest-netsuite">
           <span id="dest-netsuite-icon">⏳</span> NetSuite
@@ -661,16 +661,72 @@
 </div>
 
 <script>
-const SUBMIT_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/14/workflows/b9ba180c27f54b0fa8e9e1a14b414849/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=Ip1IUAn05FwFx5DkMER4Hbezgu_7wLT6o1t30sEPO0E'; // Save to Excel
-const NETSUITE_FLOW_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/22/workflows/28ae491be00049f19669029e7a0fdf24/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=cfdbmr7yjbFYI37JtqSNGHl7cV0iXgZlH06kvYm0lVk'; // Create NS record
+// SCOUT's RFQ log. Every submit and decline is pushed to the CRM wrapper app (crm-worker), which keeps
+// the full record; it replaced the Excel sheet. pushToCRM() below never blocks the real submit/decline,
+// but a refused push is shown, with a Retry button.
+// The NetSuite opportunity for each submitted or declined RFQ, and the link from it to its Procore bid.
+// These were the Power Automate flows "Create NS Record" and "Link Records". SCOUT now calls the NetSuite
+// worker itself with the signed-in person's login. Both helpers return the shape the flows did:
+// { status: 'success', ns_opportunity_id } or { status: 'error', message }.
+const NS_WORKER_URL = 'https://netsuite.ben-a90.workers.dev';
+const NS_TIER_IDS = { A: '1', B: '2', C: '3' };                       // anything else is "No bid" (4)
+const NS_ESTIMATOR_IDS = { alfonso: '1', warren: '2', peter: '3' };  // NetSuite list ids, by first name
+async function nsRecordCall(method, path, data) {
+  const res = await fetch(NS_WORKER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+    body: JSON.stringify({ method, path, data })
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.message || out.error || 'NetSuite worker answered ' + res.status);
+  if (out.success !== true) throw new Error((out['o:errorDetails'] && out['o:errorDetails'][0] && out['o:errorDetails'][0].detail) || out.error || 'NetSuite refused the record');
+  return out;
+}
+function nsOpportunityBody(p) {
+  const clip = (v, n) => String(v || '').slice(0, n);
+  const body = {
+    entity: { id: String(p.ns_customer_id) },
+    entityStatus: { id: p.status === 'Declined' ? '21' : p.push_to_bid ? '22' : '8' },
+    expectedCloseDate: p.bid_due_date || new Date(Date.now() + 30 * 864e5).toLocaleDateString('en-CA'),
+    currency: { id: '1' },
+    subsidiary: { id: '2' },
+    title: p.projname,
+    memo: clip(p.notes, 999),
+    custbody_scout_total_score: parseInt(p.total_score, 10) || 0,
+    custbody_scout_tier: { id: NS_TIER_IDS[p.tier] || '4' },
+    custbody_scout_notes: clip(p.notes, 3900),
+    custbody_scout_risks: clip(p.risks, 3900)
+  };
+  const est = NS_ESTIMATOR_IDS[String(p.estimator || '').trim().split(/\s+/)[0].toLowerCase()];
+  if (est) body.custbody_scout_estimator = { id: est };
+  return body;
+}
+async function createNsOpportunity(p) {
+  try {
+    const out = await nsRecordCall('POST', '/opportunity', nsOpportunityBody(p));
+    const id = String(out.location || '').split('/').filter(Boolean).pop();
+    if (!id) throw new Error('NetSuite did not return the new record id');
+    return { status: 'success', ns_opportunity_id: id };
+  } catch (e) {
+    console.error('NetSuite opportunity failed:', e);
+    return { status: 'error', message: e.message };
+  }
+}
+async function linkNsOpportunity(nsId, procoreBidId) {
+  try {
+    await nsRecordCall('PATCH', '/opportunity/' + encodeURIComponent(nsId), { custbody_scout_procore_bid_id: String(procoreBidId) });
+    document.getElementById('ns-link-note')?.remove();
+    return { status: 'success' };
+  } catch (e) {
+    console.error('Link records failed:', e);
+    document.getElementById('ns-link-note')?.remove();
+    const line = bpEl('div', '⚠ NetSuite opportunity ' + nsId + ' was not linked to Procore bid ' + procoreBidId + ': ' + e.message, 'bp-note');
+    line.id = 'ns-link-note';
+    document.getElementById('submit-status').insertAdjacentElement('afterend', line);
+    return { status: 'error', message: e.message };
+  }
+}
 
-const LINK_RECORDS_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/18/workflows/d24e7adc04904e5cb689dd31e32f3b50/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=cFlHCBv0YF_2yOOyD2yUvkjLcWckwSLf7NL55q7bg7A';
-
-// Parallel-run push into the new CRM wrapper app (company/bid database,
-// crm-worker) — see CRM/crm-app-kickoff-prompt-v1.md. This is a shadow write
-// alongside the Excel/NetSuite/Procore flows above, not a dependency of them:
-// pushToCRM() below never blocks or fails the real submit/decline, but it does tell
-// the user when CRM refused the push, with a Retry button.
 const CRM_INTAKE_URL = 'https://crm-worker.ben-a90.workers.dev/intake/scout';
 const CRM_MINT_URL = 'https://crm-worker.ben-a90.workers.dev/rfq-ids/mint';
 const CRM_LOOKUP_URL = 'https://crm-worker.ben-a90.workers.dev/companies/lookup';
@@ -3340,7 +3396,7 @@ function pushToCRM(payload, { record, qualificationResult, noBidReason, procoreB
     // For CRM's SCOUT stats tab. Only the override path carries a reason and an
     // approver; disqualifiers[] is sent on every push (empty when none fired).
     disqualifiers: Array.isArray(payload.disqualifiers) ? payload.disqualifiers.slice(0, 50) : [],
-    // The complete record SCOUT just built (the same object that goes to Excel and
+    // The complete record SCOUT just built (the same object that goes to
     // NetSuite), kept verbatim by CRM as one permanent row per push, plus the
     // thresholds in force so history survives future tier changes.
     scout_record: rec,
@@ -3356,7 +3412,7 @@ function pushToCRM(payload, { record, qualificationResult, noBidReason, procoreB
     body.override_approver = payload.approver || '';
   }
   window._lastCrmBody = body;
-  sendCrmPush(body);
+  return sendCrmPush(body);
 }
 
 // Sends one RFQ to CRM. Never blocks the submit, but a refusal is shown, not swallowed.
@@ -3365,7 +3421,7 @@ async function sendCrmPush(body) {
   let problem = '';
   try {
     const res = await crmFetch(CRM_INTAKE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (res.ok) { document.getElementById('crm-push-note')?.remove(); return true; }
+    if (res.ok) { document.getElementById('crm-push-note')?.remove(); setDestIndicator('crm', true); return true; }
     const d = await res.json().catch(() => ({}));
     problem = res.status === 401 ? 'your sign-in was not accepted (' + (d.reason || 'it may have expired — sign in again in another tab, then Retry') + ')'
       : res.status === 403 ? (d.detail || 'your CRM access level does not allow sending RFQs')
@@ -3373,7 +3429,15 @@ async function sendCrmPush(body) {
   } catch (e) { problem = 'could not reach CRM (' + e.message + ')'; }
   console.error('CRM intake push failed:', problem);
   showCrmPushNote(problem);
+  setDestIndicator('crm', false);
   return false;
+}
+// Sets one destination light under the Submit button: true (done), false (failed, shows Retry) or 'pending'.
+function setDestIndicator(dest, state) {
+  const el = document.getElementById('dest-' + dest), icon = document.getElementById('dest-' + dest + '-icon'), retry = document.getElementById('dest-' + dest + '-retry');
+  if (el) el.className = 'dest-indicator ' + (state === 'pending' ? 'pending' : state ? 'success' : 'error');
+  if (icon) icon.textContent = state === 'pending' ? '⏳' : state ? '✓' : '✗';
+  if (retry) retry.style.display = state === false ? 'inline-block' : 'none';
 }
 function showCrmPushNote(problem) {
   document.getElementById('crm-push-note')?.remove();
@@ -3479,7 +3543,7 @@ async function submitRFQ(){
     copilot_summary:await getCopilotSummary()
   };
   // CRM gets the honest record (real scored tier, nothing in the override fields).
-  // For a priority client whose score is below the floor, Excel/NetSuite/Procore
+  // For a priority client whose score is below the floor, NetSuite/Procore
   // instead see a proceeding RFQ: Tier C, Override = "Priority client".
   const crmRecord=Object.assign({},payload);
   const priorityProceeds=payload.priority_client===true&&tier==='No bid'&&disqTriggered.length===0;
@@ -3487,7 +3551,7 @@ async function submitRFQ(){
   window._lastSubmitPayload = payload;
   const destPanel = document.getElementById('dest-status');
   destPanel.style.display = 'flex';
-  ['excel','netsuite','procore'].forEach(d => {
+  ['crm','netsuite','procore'].forEach(d => {
     const el = document.getElementById('dest-'+d);
     const icon = document.getElementById('dest-'+d+'-icon');
     const retry = document.getElementById('dest-'+d+'-retry');
@@ -3501,19 +3565,16 @@ async function submitRFQ(){
     if(el) el.className='dest-indicator skipped';
     if(icon) icon.textContent='—';
   }
- const excelPromise = fetch(SUBMIT_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  const nsPromise = fetch(NETSUITE_FLOW_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const nsPromise = createNsOpportunity(payload);
   const procorePromise = payload.push_to_bid
     ? createProcoreBid(payload)
     : Promise.resolve(null);
 
-  const [excelRes, nsRes, procoreRes] = await Promise.allSettled([
-    excelPromise.then(r => r.json()),
-    nsPromise.then(r => r.json()),
+  const [nsRes, procoreRes] = await Promise.allSettled([
+    nsPromise,
     procorePromise
   ]);
 
-  const excelOk = excelRes.status === 'fulfilled' && excelRes.value?.ItemInternalId !== undefined;
   const nsOk = nsRes.status === 'fulfilled' && nsRes.value?.status === 'success' && !!nsRes.value?.ns_opportunity_id;  if(nsRes.value?.ns_opportunity_id) {   window._lastNSOpportunityId = nsRes.value.ns_opportunity_id;   console.log('NS Opportunity ID:', window._lastNSOpportunityId); }
   const procoreOk = !payload.push_to_bid || Boolean(
     procoreRes.status === 'fulfilled' &&
@@ -3534,24 +3595,13 @@ const nsId = window._lastNSOpportunityId;
   if(nsId || procoreId) document.getElementById('record-ids').style.display = 'flex';
 
   if(nsId && procoreId) {
-    fetch(LINK_RECORDS_URL, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        ns_opportunity_id: nsId,
-        procore_bid_id: procoreId
-      })
-    }).then(r => r.json()).then(d => {
-      console.log('Link Records result:', d);
-    }).catch(e => {
-      console.error('Link Records failed:', e);
-    });
+    linkNsOpportunity(nsId, procoreId);
   }
 
   // A priority client's sub-58 score proceeds as 'pursue' (no override); the real
   // tier is still sent so CRM can list what would have failed. An automatic
   // disqualifier still counts as an override.
-  pushToCRM(payload, {
+  const crmOk = await pushToCRM(payload, {
     record: crmRecord,
     qualificationResult: crmRecord.tier === 'No bid' && !priorityProceeds ? 'leadership_override' : 'pursue',
     procoreBidId: procoreId,
@@ -3567,19 +3617,19 @@ const nsId = window._lastNSOpportunityId;
     else { if(el) el.className='dest-indicator error'; if(icon) icon.textContent='✗'; if(retry) retry.style.display='inline-block'; }
   }
 
-  setIndicator('excel', excelOk, false);
+  setIndicator('crm', crmOk, false);
   setIndicator('netsuite', nsOk, false);
   setIndicator('procore', procoreOk, !payload.push_to_bid);
 
-  const allOk = excelOk && nsOk && procoreOk;
+  const allOk = crmOk && nsOk && procoreOk;
   if(allOk){
-    status.textContent = payload.push_to_bid ? '✓ Submitted — Excel, NetSuite & Procore.' : '✓ Submitted to Excel & NetSuite — NOT pushed to the bid board (Push to bid board was off).';
+    status.textContent = payload.push_to_bid ? '✓ Submitted — CRM, NetSuite & Procore.' : '✓ Submitted to CRM & NetSuite — NOT pushed to the bid board (Push to bid board was off).';
     if(termsRes && !termsRes.ok) status.textContent += ' ' + STANDARD_TERMS_WARNING;
   } else {
     status.textContent = '⚠ Some destinations failed — see indicators below.';
   }
 // Once the bid exists, Submit stays off: pressing it again would make a second bid.
-if(!allOk && !procoreRes.value?.procore_bid_id) btn.disabled=false;
+if(!allOk && !procoreRes.value?.procore_bid_id && !nsId) btn.disabled=false;
 if(!procoreOk && procoreRes.value?.procore_bid_id) openBidFix();
 if(allOk) {
   document.getElementById('submit-btn').disabled = true;
@@ -3656,7 +3706,7 @@ async function declineRFQ(){
   // Show dest-status panel — Excel and NetSuite only, Procore skipped
   const destPanel = document.getElementById('dest-status');
   destPanel.style.display = 'flex';
-  ['excel','netsuite'].forEach(d => {
+  ['crm','netsuite'].forEach(d => {
     const el = document.getElementById('dest-'+d);
     const icon = document.getElementById('dest-'+d+'-icon');
     const retry = document.getElementById('dest-'+d+'-retry');
@@ -3670,12 +3720,8 @@ async function declineRFQ(){
   if(procoreEl) procoreEl.className = 'dest-indicator skipped';
   if(procoreIcon) procoreIcon.textContent = '—';
 
-  const [excelRes, nsRes] = await Promise.allSettled([
-    fetch(SUBMIT_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(r => r.json()),
-    fetch(NETSUITE_FLOW_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(r => r.json())
-  ]);
+  const [nsRes] = await Promise.allSettled([createNsOpportunity(payload)]);
 
-  const excelOk = excelRes.status === 'fulfilled' && excelRes.value?.ItemInternalId !== undefined;
   const nsOk = nsRes.status === 'fulfilled' && nsRes.value?.status === 'success';
   if(nsRes.value?.ns_opportunity_id) {
     window._lastNSOpportunityId = nsRes.value.ns_opportunity_id;
@@ -3683,7 +3729,7 @@ async function declineRFQ(){
     document.getElementById('record-ids').style.display = 'flex';
   }
 
-  pushToCRM(payload, {
+  const crmOk = await pushToCRM(payload, {
     qualificationResult: 'no_bid',
     noBidReason: payload.decline_reason || payload.override || payload.notes || 'Declined via SCOUT (no reason captured)',
     nsOpportunityId: window._lastNSOpportunityId
@@ -3697,13 +3743,13 @@ async function declineRFQ(){
     else { if(el) el.className='dest-indicator error'; if(icon) icon.textContent='✗'; if(retry) retry.style.display='inline-block'; }
   }
 
-  setIndicator('excel', excelOk);
+  setIndicator('crm', crmOk);
   setIndicator('netsuite', nsOk);
 
-  const allOk = excelOk && nsOk;
-  status.textContent = allOk ? 'Declined — saved to Excel & NetSuite.' : '⚠ Decline partially saved — see indicators below.';
+  const allOk = crmOk && nsOk;
+  status.textContent = allOk ? 'Declined — saved to CRM & NetSuite.' : '⚠ Decline partially saved — see indicators below.';
 
-  btn.disabled=false;
+  btn.disabled = !!nsRes.value?.ns_opportunity_id; // a saved decline must not be saved twice; Retry covers what failed
   if(allOk) {
   document.getElementById('submit-btn').disabled = true;
   document.getElementById('submit-btn').style.opacity = '0.4';
@@ -3745,6 +3791,12 @@ Respond with a short bullet list of learnings only, or NONE.`;
 }
 
 async function retryDest(dest) {
+  if(dest === 'crm') {
+    if(!window._lastCrmBody) { alert('No previous submission found — please resubmit.'); return; }
+    setDestIndicator('crm', 'pending');
+    await sendCrmPush(window._lastCrmBody);
+    return;
+  }
   const payload = window._lastSubmitPayload;
   if(dest === 'procore' && window._lastProcoreBidId) { openBidFix(); return; }
   if(!payload) { alert('No previous submission found — please resubmit.'); return; }
@@ -3757,43 +3809,22 @@ async function retryDest(dest) {
 
   if(dest === 'procore') { payload.procore_company_id = selectedClientProcoreID; payload.procore_contact_id = selectedBidContactId; }
 
-  let url;
-  if(dest === 'excel') url = SUBMIT_URL;
-  else if(dest === 'netsuite') url = NETSUITE_FLOW_URL;
-  else if(dest === 'procore') url = 'direct';
-
-  if(!url) {
-    if(iconEl) iconEl.textContent = '✗';
-    if(el) el.className = 'dest-indicator error';
-    if(btn) btn.style.display = 'inline-block';
-    return;
-  }
-
   try {
     const data = dest === 'procore'
       ? await createProcoreBid(payload)
-      : await (await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})).json();
+      : await createNsOpportunity(payload);
 
     let ok = false;
-    if(dest === 'excel') {
-      ok = data?.ItemInternalId !== undefined;
-    } else if(dest === 'netsuite') {
+    if(dest === 'netsuite') {
       ok = data?.status === 'success' && !!data?.ns_opportunity_id;
       if(data?.ns_opportunity_id) {
         window._lastNSOpportunityId = data.ns_opportunity_id;
+        if(window._lastCrmBody) window._lastCrmBody.ns_opportunity_id = data.ns_opportunity_id; // so a CRM Retry carries it
         document.getElementById('id-netsuite').textContent = `NS: ${data.ns_opportunity_id}`;
         document.getElementById('record-ids').style.display = 'flex';
         console.log('NS Opportunity ID (retry):', data.ns_opportunity_id);
         if(window._lastProcoreBidId) {
-          fetch(LINK_RECORDS_URL, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-              ns_opportunity_id: data.ns_opportunity_id,
-              procore_bid_id: window._lastProcoreBidId
-            })
-          }).then(r => r.json()).then(d => console.log('Link Records result:', d))
-            .catch(e => console.error('Link Records failed:', e));
+          linkNsOpportunity(data.ns_opportunity_id, window._lastProcoreBidId);
         }
       }
     } else if(dest === 'procore') {
@@ -3807,15 +3838,7 @@ async function retryDest(dest) {
           if(!t.ok) { const s = document.getElementById('submit-status'); if(s) s.textContent = STANDARD_TERMS_WARNING; }
         });
         if(window._lastNSOpportunityId) {
-          fetch(LINK_RECORDS_URL, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-              ns_opportunity_id: window._lastNSOpportunityId,
-              procore_bid_id: data.procore_bid_id
-            })
-          }).then(r => r.json()).then(d => console.log('Link Records result:', d))
-            .catch(e => console.error('Link Records failed:', e));
+          linkNsOpportunity(window._lastNSOpportunityId, data.procore_bid_id);
         }
       }
     }
@@ -3840,6 +3863,7 @@ async function retryDest(dest) {
 function clearForm(){
   document.getElementById('act-stage-note')?.remove();
   document.getElementById('crm-push-note')?.remove();
+  document.getElementById('ns-link-note')?.remove();
   document.getElementById('review-note')?.remove();
   closeBidFix();
   resetBidParties();
@@ -3887,6 +3911,7 @@ function clearForm(){
   declineBtn.style.cursor='';
   window._lastNSOpportunityId = null;
   window._lastProcoreBidId = null;
+  window._lastCrmBody = null;
   const ri=document.getElementById('record-ids'); if(ri) ri.style.display='none';
   document.getElementById('id-netsuite').textContent='';
   document.getElementById('id-procore').innerHTML='';
@@ -4026,7 +4051,7 @@ function initEstimatorField(){
 
       <div>
         <div style="font-weight:700;color:var(--text-primary);margin-bottom:4px;">What is SCOUT?</div>
-        <div>SCOUT helps you qualify incoming RFQs by scoring them and automatically logging them to Excel, NetSuite, and Procore. You don't need to know anything about those systems — SCOUT handles all of it.</div>
+        <div>SCOUT helps you qualify incoming RFQs by scoring them and automatically logging them to CRM, NetSuite, and Procore. You don't need to know anything about those systems — SCOUT handles all of it.</div>
       </div>
 
       <div>
@@ -4057,12 +4082,12 @@ function initEstimatorField(){
 
       <div>
         <div style="font-weight:700;color:var(--text-primary);margin-bottom:4px;">Step 6 — Submit or Decline</div>
-        <div>Hit <strong>Submit to bid board</strong> to send to Excel, NetSuite, and Procore, or <strong>Decline to bid</strong> to send to Excel and NetSuite only. Green checkmarks confirm each destination. If a destination shows red, hit the Retry button for that item.</div>
+        <div>Hit <strong>Submit to bid board</strong> to send to CRM, NetSuite, and Procore, or <strong>Decline to bid</strong> to send to CRM and NetSuite only. Green checkmarks confirm each destination. If a destination shows red, hit the Retry button for that item.</div>
       </div>
 
       <div style="background:var(--bg-input);border-radius:8px;padding:12px 16px;">
         <div style="font-weight:700;color:var(--text-primary);margin-bottom:4px;">If Claude isn't working</div>
-        <div>No problem — the form is still fully useable. Fill in all fields manually and hit Submit or Decline as normal. Records will still be created in Procore, NetSuite, and Excel. Only the Parse and Copilot features require Claude — everything else works independently.</div>
+        <div>No problem — the form is still fully useable. Fill in all fields manually and hit Submit or Decline as normal. Records will still be created in Procore, NetSuite, and CRM. Only the Parse and Copilot features require Claude — everything else works independently.</div>
       </div>
 
       <div>
