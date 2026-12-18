@@ -669,14 +669,26 @@ const LINK_RECORDS_URL = 'https://defaultabdcd2d065fe4a69810a2842727115.e7.envir
 // Parallel-run push into the new CRM wrapper app (company/bid database,
 // crm-worker) — see CRM/crm-app-kickoff-prompt-v1.md. This is a shadow write
 // alongside the Excel/NetSuite/Procore flows above, not a dependency of them:
-// pushToCRM() below never blocks or fails the real submit/decline. The key is
-// a plain client-side gate (same trust model as the signed Power Automate URLs
-// above, already visible in this file's source) — acceptable for a create-only,
-// low-sensitivity intake endpoint.
+// pushToCRM() below never blocks or fails the real submit/decline, but it does tell
+// the user when CRM refused the push, with a Retry button.
 const CRM_INTAKE_URL = 'https://crm-worker.ben-a90.workers.dev/intake/scout';
 const CRM_MINT_URL = 'https://crm-worker.ben-a90.workers.dev/rfq-ids/mint';
 const CRM_LOOKUP_URL = 'https://crm-worker.ben-a90.workers.dev/companies/lookup';
+// Unused: every CRM call now sends the signed-in person's Einbau ID instead. Deleted in the
+// next release, once CRM confirms a clean run (a key stays in git history either way, so CRM rotates it).
 const CRM_SERVICE_KEY = '9bcd4d09a9bb161359842e0b8e608653e3bd361f7378996f';
+
+// CRM calls carry the signed-in person's Einbau ID. A renewed token CRM hands back is kept,
+// and so is one renewed in another tab (both live in localStorage).
+function crmToken() { return localStorage.getItem('einbau_id_token') || scoutAuthToken; }
+async function crmFetch(url, opts) {
+  const o = Object.assign({}, opts);
+  o.headers = Object.assign({}, o.headers, { Authorization: 'Bearer ' + crmToken() });
+  const res = await fetch(url, o);
+  const fresh = res.headers.get('X-Refreshed-Token');
+  if (fresh) { scoutAuthToken = fresh; localStorage.setItem('einbau_id_token', fresh); }
+  return res;
+}
 
 // People come from HELM (auth-worker POST /auth/app/users { app: "SCOUT" }):
 //  - estimators: rows whose jobRole is "estimator" AND who are linked to a Procore user
@@ -1699,11 +1711,17 @@ async function checkClientBlacklist(name, nsId) {
   setCard('win', 'loading');
   try {
     // ns_id lets CRM match on the NetSuite customer id first (name alone still works).
-    const res = await fetch(`${CRM_LOOKUP_URL}?name=${encodeURIComponent(name)}${nsId ? '&ns_id=' + encodeURIComponent(nsId) : ''}`, {
-      headers: { 'X-CRM-Service-Key': CRM_SERVICE_KEY }
-    });
-    const data = await res.json();
+    const res = await crmFetch(`${CRM_LOOKUP_URL}?name=${encodeURIComponent(name)}${nsId ? '&ns_id=' + encodeURIComponent(nsId) : ''}`);
+    const data = await res.json().catch(() => ({}));
     if (seq !== crmLookupSeq) return; // a different client was picked meanwhile
+    if (!res.ok) {
+      // Never let a refused check look like "all clear": a blacklisted client would show nothing.
+      const why = res.status === 401 ? 'your sign-in was not accepted' : res.status === 403 ? 'your account has no CRM access' : 'CRM answered ' + res.status;
+      message.textContent = 'Could not check CRM for blacklist or priority flags (' + why + '). Check with leadership before proceeding if you are unsure about this client.';
+      warning.style.display = 'flex';
+      setCard('win', 'msg', 'Could not load CRM bid history (' + why + ').');
+      return;
+    }
     const segment = data?.found && data.company?.account_segment;
     if (data?.found && data.blacklisted) {
       message.textContent = 'Blacklisted in CRM' + (data.blacklist_reason ? ': ' + data.blacklist_reason : '') + '. The "Blacklisted" disqualifier below has been ticked and locked. Check with leadership before proceeding.';
@@ -2400,8 +2418,8 @@ async function reportHandPickedCompany({ nsId, nsName, vendorId, vendorName, pro
     if (linked === String(vendorId)) return; // NetSuite already says the same
     const details = { ns_name: nsName, ns_customer_id: String(nsId), procore_name: vendorName, procore_vendor_id: String(vendorId) };
     if (linked) details['NetSuite links to Procore id'] = linked;
-    const res = await fetch(CRM_REVIEW_URL, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + scoutAuthToken },
+    const res = await crmFetch(CRM_REVIEW_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'procore_company_link', key: `ns:${nsId}:pc:${vendorId}`,
         summary: `${nsName}: Procore company "${vendorName || vendorId}" was picked by hand in SCOUT`,
         details, project_name: projectName || null })
@@ -3053,9 +3071,7 @@ async function fetchClientHistory(client) {
     const id = picked && selectedClientNSID ? 'ns_id=' + encodeURIComponent(selectedClientNSID)
       : picked && selectedClientProcoreID ? 'procore_vendor_id=' + encodeURIComponent(selectedClientProcoreID)
       : 'name=' + encodeURIComponent(client || '');
-    const res = await fetch(`${CRM_RFQ_HISTORY_URL}?${id}&limit=30`, {
-      headers: { 'Authorization': 'Bearer ' + scoutAuthToken }
-    });
+    const res = await crmFetch(`${CRM_RFQ_HISTORY_URL}?${id}&limit=30`);
     if (!res.ok) { console.warn('CRM client history unavailable:', res.status); return ''; }
     const data = await res.json();
     if (!data?.found || !Array.isArray(data.rfqs)) return '';
@@ -3339,11 +3355,36 @@ function pushToCRM(payload, { record, qualificationResult, noBidReason, procoreB
     body.override_reason = payload.override || '';
     body.override_approver = payload.approver || '';
   }
-  fetch(CRM_INTAKE_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CRM-Service-Key': CRM_SERVICE_KEY },
-    body: JSON.stringify(body)
-  }).catch(e => console.error('CRM intake push failed (non-blocking):', e));
+  window._lastCrmBody = body;
+  sendCrmPush(body);
+}
+
+// Sends one RFQ to CRM. Never blocks the submit, but a refusal is shown, not swallowed.
+// Safe to repeat: CRM keeps one row per rfq_ref.
+async function sendCrmPush(body) {
+  let problem = '';
+  try {
+    const res = await crmFetch(CRM_INTAKE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (res.ok) { document.getElementById('crm-push-note')?.remove(); return true; }
+    const d = await res.json().catch(() => ({}));
+    problem = res.status === 401 ? 'your sign-in was not accepted (' + (d.reason || 'it may have expired — sign in again in another tab, then Retry') + ')'
+      : res.status === 403 ? (d.detail || 'your CRM access level does not allow sending RFQs')
+      : (d.error || 'CRM answered ' + res.status);
+  } catch (e) { problem = 'could not reach CRM (' + e.message + ')'; }
+  console.error('CRM intake push failed:', problem);
+  showCrmPushNote(problem);
+  return false;
+}
+function showCrmPushNote(problem) {
+  document.getElementById('crm-push-note')?.remove();
+  const line = bpEl('div', '⚠ CRM did not receive this RFQ: ' + problem.replace(/[.\s]+$/, '') + '. The other systems are not affected. ', 'bp-note');
+  line.id = 'crm-push-note';
+  const btn = bpEl('button', 'Retry', '');
+  btn.type = 'button';
+  btn.style.cssText = 'font-size:10px;padding:2px 6px;margin-left:4px;background:none;border:1px solid var(--red-border);color:var(--red);border-radius:4px;cursor:pointer;';
+  btn.onclick = () => { btn.disabled = true; sendCrmPush(window._lastCrmBody).finally(() => { btn.disabled = false; }); };
+  line.appendChild(btn);
+  document.getElementById('submit-status').insertAdjacentElement('afterend', line);
 }
 
 // Mints (or reuses, within this same browser tab) a CRM rfq_ref for the RFQ
@@ -3360,9 +3401,9 @@ async function initRfqRef() {
   const cached = sessionStorage.getItem('scout_rfq_ref');
   if (cached) { currentRfqRef = cached; updateRfqRefBadge(); return; }
   try {
-    const res = await fetch(CRM_MINT_URL, {
+    const res = await crmFetch(CRM_MINT_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${scoutAuthToken}` }
+      headers: { 'Content-Type': 'application/json' }
     });
     const data = await res.json().catch(() => ({}));
     if (data.rfq_ref) {
@@ -3798,6 +3839,7 @@ async function retryDest(dest) {
 }
 function clearForm(){
   document.getElementById('act-stage-note')?.remove();
+  document.getElementById('crm-push-note')?.remove();
   document.getElementById('review-note')?.remove();
   closeBidFix();
   resetBidParties();
